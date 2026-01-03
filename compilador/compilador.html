@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Analizador Estático JS</title>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; }
+textarea { width: 100%; height: 200px; font-family: monospace; }
+button { margin-top: 10px; margin-right:5px; padding: 8px 15px; font-size: 16px; }
+pre { background: #f4f4f4; padding: 15px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<h2>Consola de Entrada (Código JavaScript)</h2>
+<textarea id="input">
+</textarea>
+
+<br>
+<button onclick="analizar()">Analizar Código</button>
+<button onclick="mostrarHistorial()">Mostrar Todos los Reportes</button>
+<button onclick="borrarHistorial()">Borrar Historial</button>
+
+<h2>Reporte de Análisis Estático</h2>
+<pre id="output"></pre>
+
+<script>
+
+// Almacenamiento de reportes
+
+let historialReportes = [];
+
+
+// Función principal: analizar
+
+function analizar() {
+  const codigo = document.getElementById("input").value;
+  const salida = document.getElementById("output");
+
+  const tokens = analisisLexico(codigo);
+  const ast = analisisSintactico(tokens);
+  const reporte = analisisSemantico(ast, codigo);
+
+  // Limpiar salida
+  salida.innerHTML = "";
+
+  // Mostrar reporte
+  reporte.forEach(linea => {
+    let clase = "ok";
+
+    if (linea.startsWith("ERROR")) {
+      clase = "error";
+    } else if (linea.startsWith("ADVERTENCIA")) {
+      clase = "advertencia";
+    }
+
+    salida.innerHTML += `<div class="${clase}">${linea}</div>`;
+  });
+
+  // Guardar en historial
+  historialReportes.push({
+    codigo: codigo,
+    reporte: reporte
+  });
+}
+
+
+
+// Mostrar historial completo
+
+function mostrarHistorial() {
+  const salida = document.getElementById("output");
+  salida.textContent = "";
+
+  if(historialReportes.length === 0){
+    salida.textContent = "No hay reportes guardados aún.";
+    return;
+  }
+
+  historialReportes.forEach((item, index) => {
+    salida.textContent += `===== REPORTE ${index + 1} =====\n`;
+    salida.textContent += `Código analizado:\n${item.codigo}\n`;
+    salida.textContent += `Reporte:\n${item.reporte.join("\n")}\n\n`;
+  });
+}
+
+
+// Borrar historial completo
+
+function borrarHistorial() {
+  historialReportes = [];
+  const salida = document.getElementById("output");
+  salida.textContent = "Historial borrado correctamente.";
+}
+
+
+// ANÁLISIS LÉXICO
+
+function analisisLexico(codigo) {
+  const regex = /\b(var|let|const|if|else|for|while)\b|===|==|[a-zA-Z_]\w*|\d+|[;=(){}]/g;
+  return codigo.match(regex) || [];
+}
+
+
+// ANÁLISIS SINTÁCTICO
+
+function analisisSintactico(tokens) {
+  const ast = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (["var","let","const"].includes(tokens[i])) {
+      ast.push({ type: "declaracion", name: tokens[i+1] });
+    }
+    if (tokens[i] === "=" &&
+        tokens[i-1] &&
+        !["var","let","const"].includes(tokens[i-2])) {
+      ast.push({ type: "asignacion", name: tokens[i-1] });
+    }
+    if (tokens[i] === "==") {
+      ast.push({ type: "comparacion_debil" });
+    }
+    if (tokens[i] === "var") {
+      ast.push({ type: "uso_var" });
+    }
+  }
+  return ast;
+}
+
+
+// ANÁLISIS SEMÁNTICO / ESTÁTICO
+
+function analisisSemantico(ast, codigo) {
+  const declaradas = new Set();
+  const usadas = new Set();
+  const reporte = [];
+
+  // reglas semánticas 
+  ast.forEach(nodo => {
+    if (nodo.type === "declaracion") declaradas.add(nodo.name);
+    if (nodo.type === "asignacion") {
+      usadas.add(nodo.name);
+      if (!declaradas.has(nodo.name)) reporte.push(`ERROR: Variable '${nodo.name}' usada sin declarar`);
+    }
+    if (nodo.type === "comparacion_debil") reporte.push("ADVERTENCIA: Uso de '==' en lugar de '==='");
+    if (nodo.type === "uso_var") reporte.push("ADVERTENCIA: Uso de 'var' (mala práctica)");
+  });
+
+  // detectar uso real de variables en todo el código
+  const lineas = codigo.split("\n");
+  lineas.forEach(linea => {
+    declaradas.forEach(v => {
+      const regex = new RegExp(`\\b${v}\\b`);
+      if(regex.test(linea) && !linea.trim().startsWith("let") && !linea.trim().startsWith("const") && !linea.trim().startsWith("var")){
+        usadas.add(v);
+      }
+    });
+  });
+
+  // advertencias por variables no usadas
+  declaradas.forEach(v => {
+    if (!usadas.has(v)) reporte.push(`ADVERTENCIA: Variable '${v}' declarada pero no usada`);
+  });
+
+  //  Regla: falta de punto y coma 
+  lineas.forEach((linea, index) => {
+    const l = linea.trim();
+    const esDeclaracionOAsignacion = l.match(/^(var|let|const)\s+\w+/) || l.match(/^\w+\s*=/);
+    if(esDeclaracionOAsignacion && !l.endsWith(";")) {
+      reporte.push(`ADVERTENCIA: Falta punto y coma en la línea ${index+1}`);
+    }
+  });
+
+  if(reporte.length === 0) reporte.push("Análisis completado: No se encontraron errores.");
+
+  return reporte;
+}
+</script>
+
+</body>
+</html>
